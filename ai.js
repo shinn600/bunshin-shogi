@@ -184,7 +184,8 @@ function BunshinAI(E) {
     ctx.moves = order.map(function (i) { return ctx.moves[i]; });
     if (ctx.moves.length > 60) ctx.moves.length = 60;
     ctx.best = ctx.moves[0]; ctx.score = vals[order[0]]; ctx.depth = d;
-    return Math.abs(ctx.score) > MATE - 100 || elapsed > timeMs * 0.5;
+    // 詰みを読み切ったとき以外は、時間いっぱいまで次の深さを読み続ける(途中で時間が切れたら、読み終えた分を使う)
+    return Math.abs(ctx.score) > MATE - 100;
   }
 
   // 1スレッドで考える(Web Worker が使えないときと、Node.js でのテスト用)
@@ -192,6 +193,7 @@ function BunshinAI(E) {
     const start = Date.now(), dl = start + timeMs;
     const moves = rootMoves(s);
     if (!moves.length) return { move: null, score: 0, depth: 0 };
+    if (moves.length === 1) return { move: moves[0], score: 0, depth: 0 }; // 指せる手が1つだけなら考えない
     const ctx = { moves: moves, best: moves[0], score: 0, depth: 0 };
     let total = 0;
     for (let d = 1; d <= maxDepth; d++) {

@@ -5,7 +5,7 @@
   const $ = function (id) { return document.getElementById(id); };
   const BN = ['歩', '香', '桂', '銀', '金', '角', '飛', '玉'];
   const BPN = ['と', '杏', '圭', '全', '金', '馬', '龍', '玉'];
-  const LEVELS = { 1: { t: 400, d: 1 }, 2: { t: 1500, d: 2 }, 3: { t: 4000, d: 4 }, 4: { t: 12000, d: 6 } };
+  const LEVELS = { 1: { t: 400, d: 1 }, 2: { t: 1500, d: 2 }, 3: { t: 4000, d: 4 }, 4: { t: 12000, d: 64 } }; // 最強は深さの上限なし(時間いっぱい読む)
   const PEER_URL = 'https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js';
   const PEER_PREFIX = 'bunshin-shogi-v1-';
   const MAXN = 4;
@@ -516,6 +516,7 @@
     const moves = (await ask(ws[0], id, { cmd: 'root', state: st })).moves;
     if (id !== aiSeq) throw CANCEL;
     if (!moves.length) return null;
+    if (moves.length === 1) return moves[0]; // 指せる手が1つだけなら考えない
     const ctx = { moves: moves, best: moves[0], score: 0, depth: 0 };
     for (let d = 1; d <= L.d; d++) {
       // 有望な順に並んだ候補手を、各スレッドへ順番に配る(1番目の手はスレッド1が最初に読む)
