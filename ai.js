@@ -13,7 +13,9 @@ function BunshinAI(E) {
   function comb(n, r) { let x = 1; for (let i = 1; i <= r; i++) x = x * (n - r + i) / i; return x; }
 
   // 候補手生成(擬似合法手)。組み合わせが cap を超える組は評価の低い移動先から削る。
-  function gen(s, cap, capOnly, full) {
+  // drops: 持ち駒を打つ手の範囲。0=両玉の近くに1枚だけ / 1=全マスに1枚だけ / 2(true)=全マス・複数枚も
+  function gen(s, cap, capOnly, drops) {
+    const dm = drops === true ? 2 : (drops || 0);
     const o = s.t, b = s.b, ek = E.kingSq(b, 1 - o), out = [];
     for (const e of E.groupsOf(b, o)) {
       const g = e[0], units = e[1];
@@ -76,11 +78,11 @@ function BunshinAI(E) {
       for (let k = 0; k < 7; k++) {
         const n = s.h[o][k];
         if (!n) continue;
-        const ns = full ? (n > 2 ? [1, 2, n] : n > 1 ? [1, 2] : [1]) : [1];
+        const ns = dm === 2 ? (n > 2 ? [1, 2, n] : n > 1 ? [1, 2] : [1]) : [1];
         for (let to = 0; to < 81; to++) {
           if (!E.dropOk(b, o, k, to)) continue;
           const de = ek >= 0 ? dist(to, ek) : 9, dk = ok_ >= 0 ? dist(to, ok_) : 9;
-          if (!full && de > 2 && dk > 1) continue;
+          if (dm === 0 && de > 2 && dk > 1) continue;
           for (let i = 0; i < ns.length; i++) out.push({ t: 'd', k: k, n: ns[i], to: to, sc: (10 - de) * 3 + (dk <= 1 ? 5 : 0) - ns[i] });
         }
       }
@@ -105,6 +107,15 @@ function BunshinAI(E) {
     return s.t === 0 ? v : -v;
   }
 
+  // 候補手の広さ。普段は 0(速いが見落としあり)。詰みを見つけたら段階的に広げて読み直し、見落としでないか確かめる。
+  //  cap: リンク1組あたりの組み合わせ上限 / lim: 1局面で読む手の上限 / dm: 打つ手の範囲 / root: 最初の候補手の上限
+  const WIDTH = [
+    { cap: 60, lim: 48, dm: 0, root: 60 },
+    { cap: 150, lim: 120, dm: 1, root: 150 },
+    { cap: 400, lim: 400, dm: 1, root: 1e9 },
+    { cap: 3000, lim: 1e9, dm: 2, root: 1e9 },
+  ];
+  let W = WIDTH[0];
   let nodes = 0, deadline = 0;
   function tick() { if ((++nodes & 255) === 0 && Date.now() > deadline) throw TIME; }
   function bySc(a, b) { return b.sc - a.sc; }
@@ -127,9 +138,9 @@ function BunshinAI(E) {
     if (s.kc) return -(MATE - ply);
     if (depth <= 0) return qs(s, alpha, beta, ply, 3);
     tick();
-    const ms = gen(s, 60, false, false).sort(bySc);
+    const ms = gen(s, W.cap, false, W.dm).sort(bySc);
     if (!ms.length) return -(MATE - ply);
-    if (ms.length > 48) ms.length = 48;
+    if (ms.length > W.lim) ms.length = W.lim;
     let best = -Infinity;
     for (let i = 0; i < ms.length; i++) {
       const sc = -nm(E.apply(s, ms[i]), depth - 1, -beta, -alpha, ply + 1);
@@ -151,10 +162,11 @@ function BunshinAI(E) {
   }
 
   // 渡された候補手を深さ depth で順に読む。時刻 dl を過ぎたら、読み終えた分だけ返す
-  function searchRoot(s, moves, depth, dl) {
-    nodes = 0; deadline = dl;
+  // verify が真のときは「この手で本当に詰むか」だけを調べる(相手に1つでも受けがあればすぐ打ち切れるので速い)
+  function searchRoot(s, moves, depth, dl, width, verify) {
+    nodes = 0; deadline = dl; W = WIDTH[width || 0];
     const vals = [];
-    let alpha = -Infinity;
+    let alpha = verify ? MATE - 200 : -Infinity;
     try {
       for (let i = 0; i < moves.length; i++) {
         const v = -nm(E.apply(s, moves[i]), depth - 1, -Infinity, -alpha, 1) + (depth === 1 ? Math.random() * 6 : 0);
@@ -168,42 +180,81 @@ function BunshinAI(E) {
     return { vals: vals, timeout: false, nodes: nodes };
   }
 
-  // 1つの深さの結果を ctx = {moves, best, score, depth} に反映する。探索を打ち切るなら true
+  function newCtx(moves) {
+    return { all: moves.slice(), moves: moves, best: moves[0], score: 0, depth: 0, width: 0, verify: false, saved: null };
+  }
+
+  // 1つの深さの結果を ctx に反映し、次に読む深さを返す(0 なら探索終了)
   // vals[i] は ctx.moves[i] の評価値(時間切れで読めなかった手は undefined)
-  function merge(ctx, d, vals, timeout, elapsed, timeMs) {
+  function merge(ctx, d, vals, timeout) {
+    const last = WIDTH.length - 1;
+    function widenAll() {
+      const rest = ctx.all.filter(function (m) { return ctx.moves.indexOf(m) < 0; });
+      ctx.moves = ctx.moves.concat(rest);
+      if (ctx.moves.length > WIDTH[ctx.width].root) ctx.moves.length = WIDTH[ctx.width].root;
+    }
+    if (ctx.verify) {
+      // 「勝ちの詰み」を、候補を広げて確かめている途中
+      if (timeout) return 0;                 // 確かめきれなかった: その手を指す
+      if (vals[0] > MATE - 100) {            // この広さでも詰み
+        if (ctx.width >= last) return 0;     // 最も広い設定でも詰み: 確定
+        ctx.width++;
+        return d;
+      }
+      // 相手に受けがあった(見落としだった): 広げた設定のまま、ふつうの探索に戻る
+      ctx.verify = false;
+      ctx.moves = ctx.saved; ctx.saved = null;
+      ctx.score = 0;
+      widenAll();
+      return d;
+    }
     if (timeout) {
-      // 前の深さの最善手(先頭)を読み終えていれば、読み終えた手の中から最善を採用する
-      if (d === 1 || vals[0] !== undefined) {
+      // 前回の最善手(先頭)を読み終えていれば、読み終えた手の中から最善を採用する
+      if (ctx.depth === 0 || vals[0] !== undefined) {
         let bi = -1;
         for (let i = 0; i < ctx.moves.length; i++) if (vals[i] !== undefined && (bi < 0 || vals[i] > vals[bi])) bi = i;
         if (bi >= 0) { ctx.best = ctx.moves[bi]; ctx.score = vals[bi]; }
       }
-      return true;
+      return 0;
     }
     const order = ctx.moves.map(function (m, i) { return i; }).sort(function (a, b) { return vals[b] - vals[a]; });
     ctx.moves = order.map(function (i) { return ctx.moves[i]; });
-    if (ctx.moves.length > 60) ctx.moves.length = 60;
     ctx.best = ctx.moves[0]; ctx.score = vals[order[0]]; ctx.depth = d;
-    // 詰みを読み切ったとき以外は、時間いっぱいまで次の深さを読み続ける(途中で時間が切れたら、読み終えた分を使う)
-    return Math.abs(ctx.score) > MATE - 100;
+    // 詰みが見えても、候補手を絞ったせいの見落としかもしれない。候補を広げて同じ深さを読み直す。
+    if (ctx.score > MATE - 100) {
+      // 勝ちの詰み: 最善手だけを取り出し、広げた設定で本当に詰むか確かめる
+      if (ctx.width >= last) return 0;
+      ctx.width++;
+      ctx.verify = true; ctx.saved = ctx.moves; ctx.moves = [ctx.best];
+      return d;
+    }
+    if (ctx.score < -(MATE - 100)) {
+      // 負けの詰み: 広げた設定で全部の手を読み直し、受けを探す
+      if (ctx.width >= last) return 0;
+      ctx.width++;
+      widenAll();
+      return d;
+    }
+    if (ctx.moves.length > WIDTH[ctx.width].root) ctx.moves.length = WIDTH[ctx.width].root;
+    return d + 1;
   }
 
   // 1スレッドで考える(Web Worker が使えないときと、Node.js でのテスト用)
   function think(s, timeMs, maxDepth) {
-    const start = Date.now(), dl = start + timeMs;
+    const dl = Date.now() + timeMs;
     const moves = rootMoves(s);
     if (!moves.length) return { move: null, score: 0, depth: 0 };
     if (moves.length === 1) return { move: moves[0], score: 0, depth: 0 }; // 指せる手が1つだけなら考えない
-    const ctx = { moves: moves, best: moves[0], score: 0, depth: 0 };
-    let total = 0;
-    for (let d = 1; d <= maxDepth; d++) {
-      const r = searchRoot(s, ctx.moves, d, dl);
+    const ctx = newCtx(moves);
+    let total = 0, d = 1;
+    while (d && d <= maxDepth) {
+      const r = searchRoot(s, ctx.moves, d, dl, ctx.width, ctx.verify);
       total += r.nodes;
-      if (merge(ctx, d, r.vals, r.timeout, Date.now() - start, timeMs)) break;
+      d = merge(ctx, d, r.vals, r.timeout);
     }
-    return { move: ctx.best, score: ctx.score, depth: ctx.depth, nodes: total };
+    return { move: ctx.best, score: ctx.score, depth: ctx.depth, width: ctx.width, nodes: total };
   }
 
-  return { think: think, rootMoves: rootMoves, searchRoot: searchRoot, merge: merge, gen: gen, evaluate: evaluate };
+  return { think: think, rootMoves: rootMoves, searchRoot: searchRoot, merge: merge, newCtx: newCtx, gen: gen, evaluate: evaluate };
 }
 if (typeof module !== 'undefined') module.exports = BunshinAI;

@@ -479,7 +479,7 @@
       const src = BunshinEngine.toString() + '\n' + BunshinAI.toString() +
         '\nvar E=BunshinEngine(),AI=BunshinAI(E);onmessage=function(e){var d=e.data;' +
         'if(d.cmd==="root"){postMessage({job:d.job,moves:AI.rootMoves(d.state)});}' +
-        'else{var r=AI.searchRoot(d.state,d.moves,d.depth,d.deadline);postMessage({job:d.job,vals:r.vals,timeout:r.timeout});}};';
+        'else{var r=AI.searchRoot(d.state,d.moves,d.depth,d.deadline,d.width,d.verify);postMessage({job:d.job,vals:r.vals,timeout:r.timeout});}};';
       workerURL = URL.createObjectURL(new Blob([src], { type: 'text/javascript' }));
     }
     return new Worker(workerURL);
@@ -517,14 +517,15 @@
     if (id !== aiSeq) throw CANCEL;
     if (!moves.length) return null;
     if (moves.length === 1) return moves[0]; // 指せる手が1つだけなら考えない
-    const ctx = { moves: moves, best: moves[0], score: 0, depth: 0 };
-    for (let d = 1; d <= L.d; d++) {
+    const ctx = AI.newCtx(moves);
+    let d = 1;
+    while (d && d <= L.d) {
       // 有望な順に並んだ候補手を、各スレッドへ順番に配る(1番目の手はスレッド1が最初に読む)
       const n = Math.min(ws.length, ctx.moves.length), buckets = [];
       for (let w = 0; w < n; w++) buckets.push([]);
       for (let i = 0; i < ctx.moves.length; i++) buckets[i % n].push(i);
       const rs = await Promise.all(buckets.map(function (idx, w) {
-        return ask(ws[w], id, { cmd: 'search', state: st, depth: d, deadline: dl, moves: idx.map(function (i) { return ctx.moves[i]; }) });
+        return ask(ws[w], id, { cmd: 'search', state: st, depth: d, deadline: dl, width: ctx.width, verify: ctx.verify, moves: idx.map(function (i) { return ctx.moves[i]; }) });
       }));
       if (id !== aiSeq) throw CANCEL;
       const vals = new Array(ctx.moves.length);
@@ -533,7 +534,7 @@
         r.vals.forEach(function (v, j) { vals[buckets[w][j]] = v; });
         if (r.timeout) timeout = true;
       });
-      if (AI.merge(ctx, d, vals, timeout, Date.now() - t0, L.t)) break;
+      d = AI.merge(ctx, d, vals, timeout);
     }
     return ctx.best;
   }
