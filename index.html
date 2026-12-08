@@ -7,7 +7,13 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header><h1>分身将棋</h1><span id="modeLabel"></span></header>
+<header>
+  <h1>分身将棋</h1><span id="modeLabel"></span>
+  <nav class="links">
+    <a id="feedbackLink" href="#feedback" hidden>ご意見</a>
+    <a href="https://github.com/shinn600/bunshin-shogi" target="_blank" rel="noopener">GitHub</a>
+  </nav>
+</header>
 
 <main id="setup">
   <section class="card">
@@ -81,6 +87,22 @@
       <li>同一局面4回で千日手（引き分け）。トライルールはありません。</li>
     </ul>
   </details>
+
+  <section class="card" id="feedback" hidden>
+    <h2>ご意見・ご感想</h2>
+    <p class="note">ルールの改善案、不具合の報告、コンピュータの強さなど、何でもお寄せください。</p>
+    <div class="row">
+      <a class="btn primary" id="feedbackOpen" target="_blank" rel="noopener">意見フォームを開く（新しいタブ）</a>
+    </div>
+    <details id="feedbackEmbed">
+      <summary>このページの中で回答する</summary>
+      <iframe id="feedbackFrame" title="ご意見フォーム" loading="lazy"></iframe>
+    </details>
+  </section>
+
+  <footer class="note">
+    分身将棋 ・ ソースコード: <a href="https://github.com/shinn600/bunshin-shogi" target="_blank" rel="noopener">github.com/shinn600/bunshin-shogi</a>
+  </footer>
 </main>
 
 <main id="game" hidden>

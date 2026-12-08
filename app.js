@@ -9,6 +9,25 @@
   const PEER_URL = 'https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js';
   const PEER_PREFIX = 'bunshin-shogi-v1-';
   const MAXN = 4;
+  // 意見フォーム(Googleフォーム)のURL。空のままなら意見欄は表示されない。
+  // 例: 'https://docs.google.com/forms/d/e/xxxxxxxx/viewform'
+  const FEEDBACK_URL = '';
+
+  (function setupFeedback() {
+    if (!/^https:\/\/(docs\.google\.com\/forms\/|forms\.gle\/)/.test(FEEDBACK_URL)) return;
+    $('feedback').hidden = false;
+    $('feedbackLink').hidden = false;
+    $('feedbackOpen').href = FEEDBACK_URL;
+    $('feedbackLink').onclick = function (e) {
+      if (!$('setup').hidden) return; // 設定画面ではページ内の意見欄へ移動
+      e.preventDefault();
+      window.open(FEEDBACK_URL, '_blank', 'noopener');
+    };
+    if (FEEDBACK_URL.indexOf('docs.google.com/forms/') >= 0) {
+      const u = FEEDBACK_URL.split('#')[0];
+      $('feedbackFrame').src = u + (u.indexOf('?') >= 0 ? '&' : '?') + 'embedded=true';
+    } else $('feedbackEmbed').hidden = true; // 短縮URLは埋め込めないので新しいタブのみ
+  })();
 
   let game = null, mode = 'ai', mySide = 0, level = 2;
   let setupMode = 'ai', setupSide = '0';

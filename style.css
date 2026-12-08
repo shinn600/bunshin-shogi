@@ -9,6 +9,15 @@ body { margin: 0; background: var(--bg); color: var(--ink);
 header { display: flex; align-items: baseline; gap: 14px; padding: 8px 16px; background: #3a2a1c; color: #fbeed2; }
 header h1 { margin: 0; font-size: 20px; letter-spacing: .2em; font-family: "Yu Mincho", "Hiragino Mincho ProN", serif; }
 #modeLabel { font-size: 13px; opacity: .8; }
+header .links { margin-left: auto; display: flex; gap: 14px; font-size: 13px; }
+header .links a { color: #fbeed2; text-decoration: none; border-bottom: 1px solid rgba(251,238,210,.4); }
+header .links a:hover { border-bottom-color: #fbeed2; }
+a.btn { display: inline-block; padding: 7px 14px; border-radius: 6px; text-decoration: none; }
+a.btn.primary { background: var(--accent); color: #fff; font-weight: bold; }
+a.btn.primary:hover { background: #8a3418; }
+#feedbackFrame { width: 100%; height: 900px; border: 1px solid var(--line); border-radius: 8px; margin-top: 8px; background: #fff; }
+#setup footer { text-align: center; padding: 4px 0 16px; }
+#setup footer a { color: inherit; }
 
 button { font: inherit; padding: 7px 14px; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: var(--ink); cursor: pointer; }
 button:hover:not(:disabled) { background: #f6ead2; }
