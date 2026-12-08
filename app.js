@@ -11,7 +11,7 @@
   const MAXN = 4;
   // 意見フォーム(Googleフォーム)のURL。空のままなら意見欄は表示されない。
   // 例: 'https://docs.google.com/forms/d/e/xxxxxxxx/viewform'
-  const FEEDBACK_URL = '';
+  const FEEDBACK_URL = 'https://docs.google.com/forms/d/e/1FAIpQLSfhdsoL59UGPXoy6lZOvtmnwXP-tksxFDBDgMdZGEQY85o8bg/viewform';
 
   (function setupFeedback() {
     if (!/^https:\/\/(docs\.google\.com\/forms\/|forms\.gle\/)/.test(FEEDBACK_URL)) return;
