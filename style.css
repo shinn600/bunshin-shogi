@@ -40,6 +40,7 @@ input { font: inherit; padding: 7px 10px; border: 1px solid var(--line); border-
 #counts label { display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 18px;
   font-family: "Yu Mincho", serif; font-weight: bold; }
 #counts select { font: inherit; font-size: 15px; padding: 4px 6px; border-radius: 6px; border: 1px solid var(--line); }
+#threadSel { font: inherit; font-size: 15px; padding: 4px 6px; border-radius: 6px; border: 1px solid var(--line); }
 #startBtn { font-size: 17px; padding: 10px 30px; }
 #roomInput { width: 11em; text-transform: uppercase; letter-spacing: .15em; }
 summary { cursor: pointer; font-weight: bold; }

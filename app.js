@@ -31,7 +31,8 @@
 
   let game = null, mode = 'ai', mySide = 0, level = 2;
   let setupMode = 'ai', setupSide = '0';
-  let sel = null, busy = false, thinking = false, aiSeq = 0, worker = null;
+  let sel = null, busy = false, thinking = false, aiSeq = 0, aiPaused = false;
+  let pool = null, workerFailed = false, threads = 1;
   let net = null; // {role, peer, conn, code, connected, hostSide}
 
   // ---------- 設定画面 ----------
@@ -62,6 +63,7 @@
     });
     seg('sideSeg', 'side', function (v) { setupSide = v; });
     seg('levelSeg', 'level', function (v) { level = +v; });
+    buildThreads();
     $('startBtn').onclick = function () {
       startGame(setupMode, getCounts(), pickSide());
     };
@@ -82,6 +84,35 @@
       };
     });
   }
+  // 使用スレッド数: 選べるのは 1〜(コア数−1)。既定は PC がコア数の半分(最大4)、スマホは1
+  function isMobile() {
+    const ua = navigator.userAgent || '';
+    if (/Android|iPhone|iPod|iPad|Mobile/i.test(ua)) return true;
+    // iPadOS は Mac と同じ表記なので、タッチ操作が主かどうかでも判定する
+    return navigator.maxTouchPoints > 1 && matchMedia('(pointer: coarse)').matches && !matchMedia('(pointer: fine)').matches;
+  }
+  function buildThreads() {
+    const hc = navigator.hardwareConcurrency;
+    const cores = Number.isInteger(hc) && hc > 0 ? hc : 2;
+    const max = Math.max(1, cores - 1);
+    const def = isMobile() ? 1 : Math.min(4, max, Math.max(1, Math.floor(cores / 2)));
+    const s = $('threadSel');
+    for (let n = 1; n <= max; n++) {
+      const o = document.createElement('option');
+      o.value = n; o.textContent = n + 'スレッド' + (n === def ? '（標準）' : '');
+      s.appendChild(o);
+    }
+    let v = def;
+    try { const saved = +localStorage.getItem('bunshin.threads'); if (saved >= 1 && saved <= max) v = saved; } catch (e) { /* 保存不可の環境 */ }
+    s.value = threads = v;
+    s.onchange = function () {
+      threads = +s.value;
+      try { localStorage.setItem('bunshin.threads', threads); } catch (e) { /* 保存不可の環境 */ }
+    };
+    $('coreInfo').textContent = Number.isInteger(hc) && hc > 0
+      ? 'この端末の論理コア数: ' + hc + '（他のアプリ用に最低1つ残すため、最大' + max + 'スレッドまで選べます）'
+      : 'この端末のコア数を取得できなかったため、最大' + max + 'スレッドまで選べます。';
+  }
   function getCounts() { return countSel.map(function (s) { return +s.value; }); }
   function pickSide() { return setupSide === 'r' ? (Math.random() < 0.5 ? 0 : 1) : +setupSide; }
 
@@ -89,14 +120,14 @@
   function startGame(m, counts, side) {
     mode = m; mySide = m === 'local' ? 0 : side;
     game = E.newGame(counts);
-    sel = null; thinking = false; aiSeq++;
+    sel = null; cancelAI();
     $('setup').hidden = true; $('game').hidden = false;
     $('modeLabel').textContent = m === 'ai' ? 'コンピュータと対局' : m === 'local' ? '二人で対局' : 'オンライン対戦';
     render();
     maybeAI();
   }
   function toMenu() {
-    aiSeq++; thinking = false; closeNet();
+    cancelAI(); closeNet();
     game = null; sel = null;
     $('game').hidden = true; $('setup').hidden = false;
     $('modeLabel').textContent = ''; $('netStatus').textContent = '';
@@ -120,14 +151,14 @@
     if (!game || game.result) return;
     if (!confirm('投了しますか？')) return;
     const loser = mode === 'local' ? game.state.t : mySide;
-    aiSeq++; thinking = false; sel = null;
+    cancelAI(); sel = null;
     game.result = { winner: 1 - loser, reason: '投了' };
     if (mode === 'online' && net && net.connected) net.conn.send({ type: 'resign' });
     render();
   };
   $('undoBtn').onclick = function () {
     if (!game || mode === 'online' || !game.moves.length) return;
-    aiSeq++; thinking = false; sel = null;
+    cancelAI(); sel = null;
     E.undo(game, 1);
     if (mode === 'ai' && game.state.t !== mySide && game.moves.length) E.undo(game, 1);
     render();
@@ -230,7 +261,7 @@
           (mode !== 'local' ? (r.winner === mySide ? ' あなたの勝ちです' : ' あなたの負けです') : '');
     } else {
       let t = (game.moves.length + 1) + '手目 ' + (s.t === 0 ? '▲先手' : '△後手') + 'の番';
-      if (mode !== 'local') t += s.t === mySide ? '（あなた）' : thinking ? '（考え中…）' : '（相手）';
+      if (mode !== 'local') t += s.t === mySide ? '（あなた）' : thinking ? '（考え中…）' : aiPaused ? '（一時停止中）' : '（相手）';
       if (chkSq >= 0) t += ' 王手！';
       st.textContent = t;
     }
@@ -441,13 +472,73 @@
   }
 
   // ---------- コンピュータ ----------
+  // 複数の Web Worker(スレッド)で考える。メモリは共有せず、最初の候補手を分担して読む。
+  let workerURL = null;
   function makeWorker() {
-    const src = BunshinEngine.toString() + '\n' + BunshinAI.toString() +
-      '\nvar E=BunshinEngine(),AI=BunshinAI(E);onmessage=function(e){var d=e.data,r=AI.think(d.state,d.timeMs,d.maxDepth);postMessage({id:d.id,move:r.move});};';
-    return new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
+    if (!workerURL) {
+      const src = BunshinEngine.toString() + '\n' + BunshinAI.toString() +
+        '\nvar E=BunshinEngine(),AI=BunshinAI(E);onmessage=function(e){var d=e.data;' +
+        'if(d.cmd==="root"){postMessage({job:d.job,moves:AI.rootMoves(d.state)});}' +
+        'else{var r=AI.searchRoot(d.state,d.moves,d.depth,d.deadline);postMessage({job:d.job,vals:r.vals,timeout:r.timeout});}};';
+      workerURL = URL.createObjectURL(new Blob([src], { type: 'text/javascript' }));
+    }
+    return new Worker(workerURL);
+  }
+  function ensurePool(n) {
+    if (pool && pool.length === n) return pool;
+    stopPool();
+    pool = [];
+    for (let i = 0; i < n; i++) pool.push(makeWorker());
+    return pool;
+  }
+  function stopPool() {
+    if (pool) pool.forEach(function (w) { w.terminate(); });
+    pool = null;
+  }
+  // 思考を中止する。計算中の Worker は止めて捨てる(次に考えるときに作り直す)
+  function cancelAI() {
+    aiSeq++;
+    if (thinking) stopPool();
+    thinking = false; aiPaused = false;
+  }
+  const CANCEL = { cancel: true };
+  function ask(w, id, msg) {
+    return new Promise(function (res, rej) {
+      w.onmessage = function (e) { if (e.data.job === id) res(e.data); };
+      w.onerror = function (e) { e.preventDefault(); rej(e); };
+      msg.job = id;
+      w.postMessage(msg);
+    });
+  }
+  async function searchParallel(id, st, L) {
+    const AI = BunshinAI(E), t0 = Date.now(), dl = t0 + L.t;
+    const ws = ensurePool(threads);
+    const moves = (await ask(ws[0], id, { cmd: 'root', state: st })).moves;
+    if (id !== aiSeq) throw CANCEL;
+    if (!moves.length) return null;
+    const ctx = { moves: moves, best: moves[0], score: 0, depth: 0 };
+    for (let d = 1; d <= L.d; d++) {
+      // 有望な順に並んだ候補手を、各スレッドへ順番に配る(1番目の手はスレッド1が最初に読む)
+      const n = Math.min(ws.length, ctx.moves.length), buckets = [];
+      for (let w = 0; w < n; w++) buckets.push([]);
+      for (let i = 0; i < ctx.moves.length; i++) buckets[i % n].push(i);
+      const rs = await Promise.all(buckets.map(function (idx, w) {
+        return ask(ws[w], id, { cmd: 'search', state: st, depth: d, deadline: dl, moves: idx.map(function (i) { return ctx.moves[i]; }) });
+      }));
+      if (id !== aiSeq) throw CANCEL;
+      const vals = new Array(ctx.moves.length);
+      let timeout = false;
+      rs.forEach(function (r, w) {
+        r.vals.forEach(function (v, j) { vals[buckets[w][j]] = v; });
+        if (r.timeout) timeout = true;
+      });
+      if (AI.merge(ctx, d, vals, timeout, Date.now() - t0, L.t)) break;
+    }
+    return ctx.best;
   }
   function maybeAI() {
     if (mode !== 'ai' || !game || game.result || game.state.t === mySide) return;
+    if (document.hidden) { aiPaused = true; return; }
     thinking = true; render();
     const id = ++aiSeq, L = LEVELS[level], st = game.state, t0 = Date.now();
     const done = function (mv) {
@@ -459,16 +550,27 @@
         render();
       }, wait);
     };
+    // Web Worker が使えない環境では、画面と同じスレッドで短めに考える
     const fallback = function () {
-      setTimeout(function () { done(BunshinAI(E).think(st, Math.min(L.t, 2000), L.d).move); }, 30);
+      setTimeout(function () { if (id === aiSeq) done(BunshinAI(E).think(st, Math.min(L.t, 2000), L.d).move); }, 30);
     };
-    if (worker === null) { try { worker = makeWorker(); } catch (e) { worker = false; } }
-    if (worker) {
-      worker.onmessage = function (e) { if (e.data.id === id) done(e.data.move); };
-      worker.onerror = function () { worker = false; if (id === aiSeq) fallback(); };
-      worker.postMessage({ id: id, state: st, timeMs: L.t, maxDepth: L.d });
-    } else fallback();
+    if (workerFailed) { fallback(); return; }
+    searchParallel(id, st, L).then(done, function (e) {
+      if (e === CANCEL || id !== aiSeq) return;
+      console.error(e);
+      workerFailed = true; stopPool();
+      fallback();
+    });
   }
+  // タブが裏に回ったら考えるのをやめ、表に戻ったら考え直す
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) {
+      if (thinking) { cancelAI(); aiPaused = true; render(); }
+    } else if (aiPaused) {
+      aiPaused = false;
+      maybeAI();
+    }
+  });
 
   // ---------- オンライン対戦 (PeerJS / WebRTC) ----------
   function netMsg(t) { $('netStatus').textContent = t; }

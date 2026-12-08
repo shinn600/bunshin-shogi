@@ -138,37 +138,70 @@ function BunshinAI(E) {
     return best;
   }
 
-  function think(s, timeMs, maxDepth) {
-    nodes = 0;
-    const start = Date.now();
-    deadline = start + timeMs;
-    let root = gen(s, 300, false, true).filter(function (m) { return E.legal(s, m); });
-    if (!root.length) return { move: null, score: 0, depth: 0 };
+  // ---- 探索の分担 ----
+  // 複数スレッドで考えるときは、最初の候補手(ルートの手)を各スレッドに分けて読ませる。
+  // スレッド間でメモリは共有しない。1つの深さを読み終えるごとに結果をまとめて、次の深さへ進む。
+
+  // 合法な最初の候補手を、有望そうな順に並べて返す
+  function rootMoves(s) {
+    const root = gen(s, 300, false, true).filter(function (m) { return E.legal(s, m); });
     for (let i = 0; i < root.length; i++) root[i].sc += Math.random() * 4;
     root.sort(bySc);
-    let best = root[0], bestScore = 0, done = 0, cur = null, curS = -Infinity;
+    return root.map(function (m) { return { t: m.t, k: m.k, n: m.n, to: m.to, parts: m.parts }; });
+  }
+
+  // 渡された候補手を深さ depth で順に読む。時刻 dl を過ぎたら、読み終えた分だけ返す
+  function searchRoot(s, moves, depth, dl) {
+    nodes = 0; deadline = dl;
+    const vals = [];
+    let alpha = -Infinity;
     try {
-      for (let d = 1; d <= maxDepth; d++) {
-        cur = null; curS = -Infinity;
-        let alpha = -Infinity;
-        for (let i = 0; i < root.length; i++) {
-          const m = root[i];
-          const sc = -nm(E.apply(s, m), d - 1, -Infinity, -alpha, 1) + (d === 1 ? Math.random() * 6 : 0);
-          m.v = sc;
-          if (sc > curS) { curS = sc; cur = m; if (sc > alpha) alpha = sc; }
-        }
-        best = cur; bestScore = curS; done = d; cur = null;
-        root.sort(function (a, b) { return b.v - a.v; });
-        if (root.length > 60) root.length = 60;
-        if (Math.abs(curS) > MATE - 100 || Date.now() - start > timeMs * 0.5) break;
+      for (let i = 0; i < moves.length; i++) {
+        const v = -nm(E.apply(s, moves[i]), depth - 1, -Infinity, -alpha, 1) + (depth === 1 ? Math.random() * 6 : 0);
+        vals.push(v);
+        if (v > alpha) alpha = v;
       }
     } catch (e) {
       if (e !== TIME) throw e;
-      if (cur && done > 0) { best = cur; bestScore = curS; }
+      return { vals: vals, timeout: true, nodes: nodes };
     }
-    return { move: { t: best.t, k: best.k, n: best.n, to: best.to, parts: best.parts }, score: bestScore, depth: done, nodes: nodes };
+    return { vals: vals, timeout: false, nodes: nodes };
   }
 
-  return { think: think, gen: gen, evaluate: evaluate };
+  // 1つの深さの結果を ctx = {moves, best, score, depth} に反映する。探索を打ち切るなら true
+  // vals[i] は ctx.moves[i] の評価値(時間切れで読めなかった手は undefined)
+  function merge(ctx, d, vals, timeout, elapsed, timeMs) {
+    if (timeout) {
+      // 前の深さの最善手(先頭)を読み終えていれば、読み終えた手の中から最善を採用する
+      if (d === 1 || vals[0] !== undefined) {
+        let bi = -1;
+        for (let i = 0; i < ctx.moves.length; i++) if (vals[i] !== undefined && (bi < 0 || vals[i] > vals[bi])) bi = i;
+        if (bi >= 0) { ctx.best = ctx.moves[bi]; ctx.score = vals[bi]; }
+      }
+      return true;
+    }
+    const order = ctx.moves.map(function (m, i) { return i; }).sort(function (a, b) { return vals[b] - vals[a]; });
+    ctx.moves = order.map(function (i) { return ctx.moves[i]; });
+    if (ctx.moves.length > 60) ctx.moves.length = 60;
+    ctx.best = ctx.moves[0]; ctx.score = vals[order[0]]; ctx.depth = d;
+    return Math.abs(ctx.score) > MATE - 100 || elapsed > timeMs * 0.5;
+  }
+
+  // 1スレッドで考える(Web Worker が使えないときと、Node.js でのテスト用)
+  function think(s, timeMs, maxDepth) {
+    const start = Date.now(), dl = start + timeMs;
+    const moves = rootMoves(s);
+    if (!moves.length) return { move: null, score: 0, depth: 0 };
+    const ctx = { moves: moves, best: moves[0], score: 0, depth: 0 };
+    let total = 0;
+    for (let d = 1; d <= maxDepth; d++) {
+      const r = searchRoot(s, ctx.moves, d, dl);
+      total += r.nodes;
+      if (merge(ctx, d, r.vals, r.timeout, Date.now() - start, timeMs)) break;
+    }
+    return { move: ctx.best, score: ctx.score, depth: ctx.depth, nodes: total };
+  }
+
+  return { think: think, rootMoves: rootMoves, searchRoot: searchRoot, merge: merge, gen: gen, evaluate: evaluate };
 }
 if (typeof module !== 'undefined') module.exports = BunshinAI;
