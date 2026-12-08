@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>分身将棋</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header><h1>分身将棋</h1><span id="modeLabel"></span></header>
+
+<main id="setup">
+  <section class="card">
+    <h2>対局モード</h2>
+    <div class="seg" id="modeSeg">
+      <button data-mode="ai" class="on">コンピュータと対局</button>
+      <button data-mode="local">二人で対局（同じPC）</button>
+      <button data-mode="online">オンライン対戦</button>
+    </div>
+  </section>
+
+  <section class="card" id="countsCard">
+    <h2>分身の枚数（1マスに重ねる枚数）</h2>
+    <div id="counts"></div>
+    <div class="row">
+      <button class="mini" data-preset="1">すべて1（通常の将棋）</button>
+      <button class="mini" data-preset="2">すべて2</button>
+      <button class="mini" data-preset="3">すべて3</button>
+      <button class="mini" data-preset="p">歩3・小駒2・大駒1</button>
+    </div>
+  </section>
+
+  <section class="card" id="sideCard">
+    <h2>あなたの手番</h2>
+    <div class="seg" id="sideSeg">
+      <button data-side="0" class="on">先手 ▲</button>
+      <button data-side="1">後手 △</button>
+      <button data-side="r">ランダム</button>
+    </div>
+    <div id="levelBox">
+      <h2>コンピュータの強さ</h2>
+      <div class="seg" id="levelSeg">
+        <button data-level="1">入門</button>
+        <button data-level="2" class="on">ふつう</button>
+        <button data-level="3">強い</button>
+        <button data-level="4">最強（長考）</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="card" id="startCard">
+    <button class="primary" id="startBtn">対局開始</button>
+  </section>
+
+  <section class="card" id="onlineCard" hidden>
+    <h2>オンライン対戦</h2>
+    <p class="note">部屋を作ると合言葉が表示されます。相手に伝えて入室してもらってください。枚数と手番は部屋を作る側の設定が使われます。</p>
+    <div class="row">
+      <button class="primary" id="hostBtn">部屋を作る</button>
+    </div>
+    <div class="row">
+      <input id="roomInput" placeholder="合言葉（6文字）" maxlength="6" autocomplete="off">
+      <button class="primary" id="joinBtn">入室する</button>
+    </div>
+    <div id="netStatus" class="note"></div>
+  </section>
+
+  <details class="card">
+    <summary>ルール</summary>
+    <ul class="rules">
+      <li>初期配置は通常の将棋と同じですが、玉以外の駒は設定した枚数だけ同じマスに重なっています。</li>
+      <li>最初に重なっていた駒どうしは「リンク」されています。リンクされた駒は1手で全員を動かします（動かさない駒を残すことはできません）。行き先は別々でも同じでも構いません。</li>
+      <li>リンクされた駒は同時に動くものとして扱います（仲間の駒は互いの移動の邪魔になりません）。別のリンクの味方の駒があるマスには進めません。</li>
+      <li>リンクの中に1枚でも動けない駒があると、その組は動かせません（その組の利きによる王手にもなりません）。</li>
+      <li>駒を取ると、そのマスに重なっている駒をまとめて取ります。取られた駒はリンクが外れます。</li>
+      <li>持ち駒は同じ種類を好きな枚数、1か所にまとめて打てます。一緒に打った駒は新しいリンクになります。</li>
+      <li>敵陣（相手側3段）に入る・敵陣内で動く・敵陣から出る駒は成れます。1枚ごとに成る／成らないを選べます。</li>
+      <li>二歩は反則（同じマスに重ねて打つのはOK）。打ち歩詰め、王手放置、自殺手、連続王手の千日手も反則です。</li>
+      <li>入玉：自分の手番で、玉が敵陣にいて王手がかかっておらず、敵陣に玉以外の駒が10枚以上あり、点数（大駒5点・小駒1点、敵陣の駒＋持ち駒）が先手は全駒の点数÷2＋1、後手は全駒の点数÷2以上なら勝ちです（自動判定）。</li>
+      <li>同一局面4回で千日手（引き分け）。トライルールはありません。</li>
+    </ul>
+  </details>
+</main>
+
+<main id="game" hidden>
+  <div id="left">
+    <div class="hand" id="handTop"></div>
+    <div id="boardWrap">
+      <div id="files"></div>
+      <div id="boardRow">
+        <div id="board"></div>
+        <div id="ranks"></div>
+      </div>
+    </div>
+    <div class="hand" id="handBottom"></div>
+  </div>
+  <div id="right">
+    <div id="status"></div>
+    <div id="hint"></div>
+    <div id="actionBar" hidden>
+      <button class="primary" id="confirmBtn">この手で確定</button>
+      <button id="resetBtn">やり直し</button>
+    </div>
+    <div class="row">
+      <button id="undoBtn">待った</button>
+      <button id="resignBtn">投了</button>
+      <button id="rematchBtn">もう一局</button>
+      <button id="menuBtn">メニューへ</button>
+    </div>
+    <div id="roomInfo" class="note"></div>
+    <ol id="log"></ol>
+  </div>
+</main>
+
+<div id="modal" hidden></div>
+<div id="toast" hidden></div>
+
+<script src="engine.js"></script>
+<script src="ai.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
