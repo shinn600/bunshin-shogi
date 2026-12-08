@@ -5,7 +5,9 @@
 
 ## 遊び方
 
-`index.html` をブラウザ（Chrome / Edge など）で開くだけで遊べます。インストールは不要です。
+公開ページ: https://shinn600.github.io/bunshin-shogi/
+
+手元で遊ぶ場合は、`index.html` をブラウザ（Chrome / Edge など）で開くだけで遊べます。インストールは不要です。
 
 ローカルサーバー経由で開きたい場合は、Node.js があれば次のコマンドを実行して http://localhost:8080 を開きます（任意）。
 
